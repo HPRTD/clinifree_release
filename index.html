@@ -479,7 +479,7 @@ DeepSeek API 配置
 <i data-lucide="cloud-download" class="w-4 h-4 text-teal-600"></i>
 版本更新与离线包热更新（OTA）
 </h3>
-<span id="appVersionBadge" class="text-[11px] font-mono px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200">v3.1.0</span>
+<span id="appVersionBadge" class="text-[11px] font-mono px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200">v3.1.2</span>
 </div>
 <div>
 <label for="githubRepoInput" class="block text-xs font-medium text-slate-700 mb-1">GitHub 仓库路径（用于检查新版与热更新）</label>
@@ -641,7 +641,7 @@ DeepSeek API 配置
 const STORAGE_SETTINGS_KEY = 'labsnap_settings_v1';
 const STORAGE_RECORDS_KEY = 'labsnap_records_v1';
 const MAX_IMAGES = 9;
-const APP_VERSION = '3.1.0';
+const APP_VERSION = '3.1.2';
 const PROMPT_VERSION = 5;
 const DEFAULT_PROMPTS = {
 lab: `提取医院HIS/LIS化验结果，严格输出单行紧凑JSON（无Markdown、无缩进换行）。
@@ -918,10 +918,10 @@ return order[(order.indexOf(flag) + 1) % order.length];
 }
 function escapeHtml(str) {
 return String(str == null ? '' : str)
-.replace(/&/g, '&amp;')
-.replace(/</g, '&lt;')
-.replace(/>/g, '&gt;')
-.replace(/"/g, '&quot;');
+.replace(/&/g, '&')
+.replace(/</g, '<')
+.replace(/>/g, '>')
+.replace(/"/g, '"');
 }
 // ==================== NAVIGATION & SCAN TYPE ====================
 function switchTab(tabName) {
@@ -1001,7 +1001,12 @@ btn.addEventListener('click', () => { document.getElementById('bedInput').value 
 // ==================== MULTI-IMAGE QUEUE (UP TO 9, OOM-SAFE) & CROP ====================
 function loadImageFileAsPromise(file) {
 return new Promise((resolve, reject) => {
-const objUrl = URL.createObjectURL(file);
+// Use FileReader.readAsDataURL (not blob: URL) so file:// Android WebView never taints <canvas>
+const reader = new FileReader();
+reader.onerror = () => reject(new Error('文件读取失败'));
+reader.onload = (ev) => {
+const dataUrl = ev.target && ev.target.result;
+if (!dataUrl) { reject(new Error('图片数据为空')); return; }
 const rawImg = new Image();
 rawImg.onload = () => {
 try {
@@ -1026,22 +1031,20 @@ tc.height = Math.max(1, Math.round(rawImg.height * tScale));
 tc.getContext('2d').drawImage(rawImg, 0, 0, tc.width, tc.height);
 const thumbUrl = tc.toDataURL('image/jpeg', 0.65);
 tc.width = 0; tc.height = 0;
-URL.revokeObjectURL(objUrl);
 rawImg.src = '';
 const img = new Image();
 img.onload = () => resolve({ id: uid('img'), img, thumbUrl, rotation: 0, cropRect: null });
 img.onerror = () => reject(new Error('缩放图片加载失败'));
 img.src = scaledDataUrl;
 } catch (err) {
-URL.revokeObjectURL(objUrl);
+rawImg.src = '';
 reject(err);
 }
 };
-rawImg.onerror = () => {
-URL.revokeObjectURL(objUrl);
-reject(new Error('图片读取失败'));
+rawImg.onerror = () => reject(new Error('图片解码失败'));
+rawImg.src = dataUrl;
 };
-rawImg.src = objUrl;
+reader.readAsDataURL(file);
 });
 }
 async function handleImageFiles(fileList) {
@@ -3858,13 +3861,22 @@ document.getElementById('btnSaveConsult').addEventListener('click', saveConsultT
 // Records toolbar controls
 document.getElementById('recordSearch').addEventListener('input', renderRecords);
 document.getElementById('recordOnlyAbn').addEventListener('change', renderRecords);
+window.__onAndroidBackupResult = function(ok, msg) {
+showToast(msg || (ok ? '备份已保存' : '保存失败'));
+};
 document.getElementById('btnExportJson').addEventListener('click', () => {
 if (state.records.length === 0) { showToast('暂无记录可导出'); return; }
-const blob = new Blob([JSON.stringify(state.records, null, 2)], { type: 'application/json' });
+const jsonStr = JSON.stringify(state.records, null, 2);
+const fname = `clinical_records_${todayDateStr()}.json`;
+if (window.AndroidBackup && typeof window.AndroidBackup.saveJson === 'function') {
+window.AndroidBackup.saveJson(fname, jsonStr);
+return;
+}
+const blob = new Blob([jsonStr], { type: 'application/json' });
 const url = URL.createObjectURL(blob);
 const a = document.createElement('a');
 a.href = url;
-a.download = `clinical_records_${todayDateStr()}.json`;
+a.download = fname;
 a.click();
 URL.revokeObjectURL(url);
 showToast('已导出 JSON 备份');
@@ -4065,7 +4077,8 @@ document.getElementById('btnSaveDiagAppend').addEventListener('click', () => sav
 document.getElementById('btnCopyDiagDraft').addEventListener('click', () => {
 const txt = formatDiagnosesText(state.currentDiagnoses);
 if (!txt) { showToast('暂无诊断可复制'); return; }
-copyText(`${getBedValue()} 临床诊断：\n` + txt);
+copyText(`${getBedValue()} 临床诊断：
+` + txt);
 });
 // Follow-up Modal controls
 document.querySelectorAll('.fu-kind-btn').forEach(btn => {
